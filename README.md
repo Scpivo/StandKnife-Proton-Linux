@@ -1,6 +1,6 @@
 # StandKnife 4.0 на Linux (Steam Proton / Wine): отчёт о совместимости
 
-**Автор: scorpio**
+**Автор: scorpio** (при участии ИИ)
 Дата: 17.12.2026
 
 ---
@@ -126,4 +126,4 @@ Microsoft Open Specifications, [MS-XCA] «Xpress Compression Algorithm», раз
 
 ---
 
-*by scorpio*
+*by scorpio (сделано совместно с ИИ)*
