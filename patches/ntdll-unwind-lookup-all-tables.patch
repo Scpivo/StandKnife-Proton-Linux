@@ -1,0 +1,64 @@
+diff --git a/dlls/ntdll/unwind.c b/dlls/ntdll/unwind.c
+index a585a27..50a290a 100644
+--- a/dlls/ntdll/unwind.c
++++ b/dlls/ntdll/unwind.c
+@@ -168,7 +168,7 @@ void unregister_module_exception_directory( void *module )
+     RtlLeaveCriticalSection( &dynamic_unwind_section );
+ }
+ 
+-static RUNTIME_FUNCTION *lookup_dynamic_function_table( ULONG_PTR pc, ULONG_PTR *base, ULONG *count )
++static __attribute__((unused)) RUNTIME_FUNCTION *lookup_dynamic_function_table( ULONG_PTR pc, ULONG_PTR *base, ULONG *count )
+ {
+     struct dynamic_unwind_entry *entry;
+     RUNTIME_FUNCTION *ret = NULL;
+@@ -2469,7 +2469,6 @@ PRUNTIME_FUNCTION WINAPI RtlLookupFunctionEntry( ULONG_PTR pc, ULONG_PTR *base,
+                                                  UNWIND_HISTORY_TABLE *table )
+ {
+     RUNTIME_FUNCTION *func;
+-    ULONG_PTR dynbase;
+     ULONG size;
+ 
+ #ifdef __arm64ec__
+@@ -2480,11 +2479,38 @@ PRUNTIME_FUNCTION WINAPI RtlLookupFunctionEntry( ULONG_PTR pc, ULONG_PTR *base,
+     if ((func = RtlLookupFunctionTable( pc, base, &size )))
+         return find_function_info( pc, *base, func, size / sizeof(*func));
+ 
+-    if ((func = lookup_dynamic_function_table( pc, &dynbase, &size )))
++    /* several dynamic tables can share the same base and overlapping ranges,
++     * so look through all of them instead of stopping at the first range match */
+     {
+-        RUNTIME_FUNCTION *ret = find_function_info( pc, dynbase, func, size );
+-        if (ret) *base = dynbase;
+-        return ret;
++        struct dynamic_unwind_entry *entry;
++        RUNTIME_FUNCTION *ret = NULL;
++
++        RtlEnterCriticalSection( &dynamic_unwind_section );
++        LIST_FOR_EACH_ENTRY( entry, &dynamic_unwind_list, struct dynamic_unwind_entry, entry )
++        {
++            RUNTIME_FUNCTION *tab;
++            ULONG cnt;
++
++            if (pc < entry->base || pc >= entry->end) continue;
++            if (entry->callback)
++            {
++                tab = entry->callback( pc, entry->context );
++                cnt = 1;
++            }
++            else
++            {
++                tab = entry->table;
++                cnt = entry->count;
++            }
++            if (!tab) continue;
++            if ((ret = find_function_info( pc, entry->base, tab, cnt )))
++            {
++                *base = entry->base;
++                break;
++            }
++        }
++        RtlLeaveCriticalSection( &dynamic_unwind_section );
++        if (ret) return ret;
+     }
+ 
+     *base = 0;

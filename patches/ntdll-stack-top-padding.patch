@@ -1,0 +1,14 @@
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 3efac71..1885e68 100644
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -4720,7 +4720,8 @@ NTSTATUS virtual_alloc_thread_stack( INITIAL_TEB *stack, ULONG_PTR limit_low, UL
+     stack->OldStackBase = 0;
+     stack->OldStackLimit = 0;
+     stack->DeallocationStack = view->base;
+-    stack->StackBase = (char *)view->base + view->size;
++    /* leave the topmost page mapped but unused, some applications read slightly above the initial stack frame */
++    stack->StackBase = (char *)view->base + view->size - (guard_page ? host_page_size : 0);
+     stack->StackLimit = (char *)view->base + (guard_page ? 2 * host_page_size : 0);
+ done:
+     server_leave_uninterrupted_section( &virtual_mutex, &sigset );

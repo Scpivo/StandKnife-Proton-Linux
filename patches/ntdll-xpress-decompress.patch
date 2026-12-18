@@ -1,0 +1,125 @@
+diff --git a/dlls/ntdll/rtl.c b/dlls/ntdll/rtl.c
+index efa8458..cdba631 100644
+--- a/dlls/ntdll/rtl.c
++++ b/dlls/ntdll/rtl.c
+@@ -1091,6 +1091,11 @@ NTSTATUS WINAPI RtlGetCompressionWorkSpaceSize(USHORT format, PULONG compress_wo
+                 *decompress_workspace = 0x1000;
+             return STATUS_SUCCESS;
+ 
++        case COMPRESSION_FORMAT_XPRESS:
++            if (compress_workspace) *compress_workspace = 0x10000;
++            if (decompress_workspace) *decompress_workspace = 0;
++            return STATUS_SUCCESS;
++
+         case COMPRESSION_FORMAT_NONE:
+         case COMPRESSION_FORMAT_DEFAULT:
+             return STATUS_INVALID_PARAMETER;
+@@ -1335,6 +1340,92 @@ out:
+ 
+ }
+ 
++
++/* decompress data using XPRESS "Plain LZ77" ([MS-XCA] 2.4) */
++static NTSTATUS xpress_decompress(UCHAR *dst, ULONG dst_size, UCHAR *src, ULONG src_size,
++                                  ULONG *final_size)
++{
++    ULONG i = 0, o = 0, flags = 0, flag_count = 0, last_nibble = 0;
++    BOOL have_nibble = FALSE;
++
++    while (i < src_size && o < dst_size)
++    {
++        if (!flag_count)
++        {
++            if (i + 4 > src_size) break;
++            flags = src[i] | (src[i + 1] << 8) | (src[i + 2] << 16) | ((ULONG)src[i + 3] << 24);
++            i += 4;
++            flag_count = 32;
++            if (i >= src_size) break;
++        }
++        flag_count--;
++
++        if (!(flags & (1u << flag_count)))
++        {
++            dst[o++] = src[i++];
++        }
++        else
++        {
++            ULONG match_bytes, length, offset;
++
++            if (i + 2 > src_size) break;
++            match_bytes = src[i] | (src[i + 1] << 8);
++            i += 2;
++            length = match_bytes & 7;
++            offset = (match_bytes >> 3) + 1;
++
++            if (length == 7)
++            {
++                if (!have_nibble)
++                {
++                    if (i >= src_size) return STATUS_BAD_COMPRESSION_BUFFER;
++                    last_nibble = i;
++                    length = src[i++] & 0xf;
++                    have_nibble = TRUE;
++                }
++                else
++                {
++                    length = src[last_nibble] >> 4;
++                    have_nibble = FALSE;
++                }
++
++                if (length == 15)
++                {
++                    if (i >= src_size) return STATUS_BAD_COMPRESSION_BUFFER;
++                    length = src[i++];
++                    if (length == 255)
++                    {
++                        if (i + 2 > src_size) return STATUS_BAD_COMPRESSION_BUFFER;
++                        length = src[i] | (src[i + 1] << 8);
++                        i += 2;
++                        if (!length)
++                        {
++                            if (i + 4 > src_size) return STATUS_BAD_COMPRESSION_BUFFER;
++                            length = src[i] | (src[i + 1] << 8) | (src[i + 2] << 16) | ((ULONG)src[i + 3] << 24);
++                            i += 4;
++                        }
++                        if (length < 15 + 7) return STATUS_BAD_COMPRESSION_BUFFER;
++                        length -= 15 + 7;
++                    }
++                    length += 15;
++                }
++                length += 7;
++            }
++            length += 3;
++
++            if (offset > o) return STATUS_BAD_COMPRESSION_BUFFER;
++            while (length-- && o < dst_size)
++            {
++                dst[o] = dst[o - offset];
++                o++;
++            }
++        }
++    }
++
++    if (final_size) *final_size = o;
++    return STATUS_SUCCESS;
++}
++
+ /******************************************************************************
+  *  RtlDecompressFragment	[NTDLL.@]
+  */
+@@ -1351,6 +1442,15 @@ NTSTATUS WINAPI RtlDecompressFragment(USHORT format, PUCHAR uncompressed, ULONG
+             return lznt1_decompress(uncompressed, uncompressed_size, compressed,
+                                     compressed_size, offset, final_size, workspace);
+ 
++        case COMPRESSION_FORMAT_XPRESS:
++            if (offset)
++            {
++                FIXME("XPRESS with non-zero offset not implemented\n");
++                return STATUS_UNSUPPORTED_COMPRESSION;
++            }
++            return xpress_decompress(uncompressed, uncompressed_size, compressed,
++                                     compressed_size, final_size);
++
+         case COMPRESSION_FORMAT_NONE:
+         case COMPRESSION_FORMAT_DEFAULT:
+             return STATUS_INVALID_PARAMETER;

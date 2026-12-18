@@ -1,0 +1,7 @@
+*.exe
+*.dll
+*.so
+*.dat
+*.log
+StandKnife_Data/
+pfx/
